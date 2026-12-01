@@ -21,3 +21,4 @@ export * from "./employer-intelligence";
 export * from "./extraction";
 export * from "./candidate-profile";
 export * from "./assessment";
+export * from "./import";
