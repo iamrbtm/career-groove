@@ -2,9 +2,9 @@
  * Barrel export for the entire job-search module.
  *
  * Re-exports contracts (types + Zod schemas + validation helpers), errors,
- * config, logger, providers, queue infrastructure, workers, and scheduler.
- * Consumers import from a single path:
- *   import { SimulatedJobSearchProvider, orchestrationQueue, createBullmqWorker } from "#lib/server/job-search";
+ * config, logger, providers, network HTTP client, queue infrastructure,
+ * workers, and scheduler. Consumers import from a single path:
+ *   import { SimulatedJobSearchProvider, orchestrationQueue, createBullmqWorker, createHttpClient } from "#lib/server/job-search";
  */
 
 export * from "./contracts";
@@ -12,6 +12,7 @@ export * from "./errors";
 export * from "./config";
 export * from "./logger";
 export * from "./providers";
+export * from "./network";
 export * from "./queue";
 export * from "./workers";
 export * from "./scheduler";
