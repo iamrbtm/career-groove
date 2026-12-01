@@ -46,6 +46,20 @@ export const auth = betterAuth({
   session: {
     expiresIn: 60 * 60 * 24 * 30,
     updateAge: 60 * 60 * 24,
+    cookieCache: {
+      enabled: true,
+      maxAge: 5 * 60,
+    },
+  },
+  advanced: {
+    useSecureCookies: true,
+    defaultCookieAttributes: {
+      sameSite: "none",
+      secure: true,
+    },
+    crossSubDomainCookies: {
+      enabled: false,
+    },
   },
   plugins: [sveltekitCookies(getRequestEvent)],
 });

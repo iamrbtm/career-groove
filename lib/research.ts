@@ -69,12 +69,14 @@ async function fetchText(url: string): Promise<string | null> {
     return html
       .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
       .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
-      .replace(/<nav[^>]*>[\s\S]*?<\/nav>/gi, "")
-      .replace(/<footer[^>]*>[\s\S]*?<\/footer>/gi, "")
-      .replace(/<header[^>]*>[\s\S]*?<\/header>/gi, "")
+      // Don't aggressively remove header/footer/nav as they may contain job content
+      // Instead, convert block elements to newlines
+      .replace(/<(br|hr|p|div|h[1-6]|li|section|article|main|header|footer|nav)[^>]*>/gi, "\n")
+      .replace(/<\/(p|div|h[1-6]|li|section|article|main|header|footer|nav)>/gi, "\n")
       .replace(/<[^>]+>/g, " ")
       .replace(/&[^;]+;/g, " ")
-      .replace(/\s+/g, " ")
+      .replace(/[ \t]+/g, " ")
+      .replace(/\n{3,}/g, "\n\n")
       .trim();
   } catch {
     return null;

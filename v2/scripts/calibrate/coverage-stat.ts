@@ -1,0 +1,31 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { db } from "#lib/server/db";
+import { user as userTable } from "#lib/server/db/schema";
+import { buildProfileSnapshot } from "#lib/server/match/profile";
+import { extractPostingFacts } from "#lib/server/match/posting-facts";
+import { scoreMatch } from "#lib/server/match/score";
+
+const corpus = JSON.parse(readFileSync(resolve("scripts/calibrate/.corpus.json"), "utf8")) as any[];
+const users = await db.select().from(userTable);
+const snapshot = await buildProfileSnapshot((users[0]).id);
+const scored = corpus.map((row) => {
+  const facts = extractPostingFacts({ title: row.title, company: row.company, location: row.location, description: row.description });
+  return { row, facts, score: scoreMatch(facts, snapshot) };
+});
+const cov = scored.map(s => s.score.coverage).sort((a,b)=>a-b);
+const desc = scored.map(s => s.facts.descriptionText.length).sort((a,b)=>a-b);
+const p = (arr:number[],q:number)=>arr[Math.min(arr.length-1,Math.round(q/100*(arr.length-1)))];
+console.log(`corpus description length: p25=${p(desc,25)} p50=${p(desc,50)} p75=${p(desc,75)} max=${desc[desc.length-1]}`);
+console.log(`corpus coverage: p25=${p(cov,25)} p50=${p(cov,50)} p75=${p(cov,75)}`);
+const rich = scored.filter(s => s.facts.descriptionText.length >= 900);
+const richFits = rich.map(s=>s.score.total).sort((a,b)=>a-b);
+console.log(`\npostings with a full description (>=900 chars): ${rich.length}`);
+console.log(`  their fit: p25=${p(richFits,25)} p50=${p(richFits,50)} p75=${p(richFits,75)} p90=${p(richFits,90)} max=${richFits[richFits.length-1]}`);
+console.log(`  >=85: ${richFits.filter(f=>f>=85).length}/${rich.length} (${((richFits.filter(f=>f>=85).length/rich.length)*100).toFixed(1)}%)`);
+const thin = scored.filter(s => s.facts.descriptionText.length < 900);
+const thinFits = thin.map(s=>s.score.total).sort((a,b)=>a-b);
+console.log(`postings with a thin description (<900 chars): ${thin.length}`);
+console.log(`  their fit: p50=${p(thinFits,50)} p75=${p(thinFits,75)} p90=${p(thinFits,90)} max=${thinFits[thinFits.length-1]}`);
+console.log(`  >=85: ${thinFits.filter(f=>f>=85).length}/${thin.length}`);
+await db.$client.end();

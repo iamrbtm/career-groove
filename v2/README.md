@@ -50,3 +50,35 @@ existing database backup: `rbtm2006@me.com` (admin) and
 
 AI provider, search, and SMTP settings are stored encrypted in the database
 and edited under Tools → Admin.
+
+## AI providers
+
+The following providers are available in the Admin → AI panel. All except
+Ollama and Anthropic use the OpenAI-compatible `/chat/completions` endpoint,
+so no special code is required — just pick a provider, enter your API key,
+and optionally override the base URL.
+
+| Provider | Default base URL | Notes |
+| --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1` | Paid |
+| Anthropic | `https://api.anthropic.com/v1` | Uses `/v1/messages` |
+| **Kilo** | `https://ai-gateway.kilo.ai/api/v1` | Free tier + BYOK, 500+ models |
+| Groq | `https://api.groq.com/openai/v1` | Free Llama 3.3 70B |
+| DeepSeek | `https://api.deepseek.com/v1` | Cheap / free V3 & R1 |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | Free 2.0 Flash |
+| Mistral | `https://api.mistral.ai/v1` | Free Codestral / Small |
+| OpenRouter | `https://openrouter.ai/api/v1` | Aggregates 500+ models, free credits |
+| Ollama | `http://localhost:11434` | Local models |
+
+### Fetching models
+
+After selecting a provider and entering your API key, click **Fetch models**
+to populate the Model dropdown from the provider's `/models` endpoint (or
+`/api/tags` for Ollama). Models are sorted with **free models first**, so you
+can spot no-cost options at a glance. For providers that don't expose a
+`/models` endpoint (Anthropic), a curated list is used.
+
+For Kilo, model IDs use the `provider/model` format, e.g.
+`anthropic/claude-sonnet-4.5`, `openai/gpt-4o-mini`, or any of the 500+
+models routed through the gateway. The gateway's **Free** tier routes to the
+best available free models at no cost.

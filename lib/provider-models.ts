@@ -33,35 +33,42 @@ export async function discoverModels(provider: ProviderName, apiKey?: string): P
     // Kilo AI Gateway: one OpenAI-compatible endpoint for 500+ models.
     // CareerGroove only surfaces the no-cost "free" models.
     const base = "https://api.kilo.ai/api/gateway";
-    const isFree = (id: string) => {
-      const lower = id.toLowerCase();
-      return lower.endsWith(":free") || lower.endsWith("/free");
+    const isFree = (model: any) => {
+      if (model?.isFree === true) return true;
+      const id = String(model.id ?? model.name ?? "").toLowerCase();
+      return id.endsWith(":free") || id.endsWith("/free");
     };
-    try {
-      const body = await providerFetch(`${base}/models`, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {} });
-      const raw: any[] = Array.isArray(body?.models)
+    // /models is public and lists all 500+ models, so it cannot validate the
+    // key on its own. Errors here (wrong URL, gateway down) must propagate.
+    const body = await providerFetch(`${base}/models`, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {} });
+    const raw: any[] = Array.isArray(body?.data)
+      ? body.data
+      : Array.isArray(body?.models)
         ? body.models
-        : Array.isArray(body?.data)
-          ? body.data
-          : (body && typeof body === "object"
-              ? Object.values(body).filter((value) => value && typeof value === "object" && "id" in (value as any))
-              : []) as any[];
-      models = raw
-        .map((model: any) => ({ id: String(model.id ?? model.name ?? ""), name: String(model.name ?? model.id ?? model.id) }))
-        .filter((model: AvailableModel) => model.id && isFree(model.id));
-    } catch {
-      // Fall back to a curated free list if the live endpoint is unreachable.
-    }
+        : [];
+    models = raw
+      .filter(isFree)
+      .map((model: any) => ({ id: String(model.id ?? model.name ?? ""), name: String(model.name ?? model.id ?? model.id) }))
+      .filter((model: AvailableModel) => model.id);
     if (!models.length) {
-      models = [
-        { id: "kilo-auto/free", name: "Kilo Auto Free" },
-        { id: "tencent/hy3:free", name: "Tencent Hy3 (free)" },
-        { id: "poolside/laguna-s-2.1:free", name: "Poolside Laguna S 2.1 (free)" },
-        { id: "poolside/laguna-xs-2.1:free", name: "Poolside Laguna XS 2.1 (free)" },
-        { id: "stepfun/step-3.7-flash:free", name: "StepFun Step 3.7 Flash (free)" },
-        { id: "nvidia/nemotron-3-ultra-550b-a55b:free", name: "NVIDIA Nemotron 3 Ultra (free)" },
-        { id: "openrouter/free", name: "OpenRouter Free" },
-      ];
+      throw new Error("Kilo returned no free models for this account.");
+    }
+    // Validate the key with a tiny completion, since the model list is public.
+    // "kilo-auto/free" routes to any free model, so it is the cheapest probe.
+    if (apiKey) {
+      const probe = models.some((model) => model.id === "kilo-auto/free") ? "kilo-auto/free" : models[0].id;
+      try {
+        await providerFetch(`${base}/chat/completions`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ model: probe, messages: [{ role: "user", content: "ping" }], max_tokens: 1 }),
+        });
+      } catch (error) {
+        if (error instanceof Error && /40[13]|token|author|sign in/i.test(error.message)) {
+          throw new Error(`Kilo rejected this API key: ${error.message}`);
+        }
+        // Non-auth probe failures (cold start, rate limit) don't block connecting.
+      }
     }
   } else {
     const candidates=[process.env.OLLAMA_BASE_URL,"http://ollama:11434","http://host.docker.internal:11434","http://localhost:11434"].filter(Boolean).map(url=>(url as string).replace(/\/api\/?$/, "").replace(/\/$/, ""));

@@ -1,28 +1,44 @@
+/**
+ * CareerGroove Job Capture — v2 popup.
+ *
+ * Flow:
+ * 1. User clicks extension button on any job page
+ * 2. Capture page content → POST /api/capture
+ * 3. If score >= 85: auto-import, show "Imported automatically"
+ * 4. If score < 85: show review card with strengths/gaps, user clicks
+ *    "Import anyway" → POST /api/capture/[id]/resolve?action=import
+ *    or "Skip" → POST /api/capture/[id]/resolve?action=skip
+ */
+
 const DEFAULT_APP_URL = "https://careergroove.website";
+const AUTO_IMPORT_THRESHOLD = 85;
+
 const extensionApi = globalThis.browser || globalThis.chrome;
 const usesPromiseApi = typeof globalThis.browser !== "undefined";
+
 const elements = {
-  appUrl: document.querySelector("#app-url"),
-  saveUrl: document.querySelector("#save-url"),
   status: document.querySelector("#status"),
   preview: document.querySelector("#preview"),
-  insights: document.querySelector("#insights"),
-  openApp: document.querySelector("#open-app"),
+  review: document.querySelector("#review"),
+  scoreCircle: document.querySelector("#score-circle"),
+  scoreLabel: document.querySelector("#score-label"),
+  bandLabel: document.querySelector("#band-label"),
+  summary: document.querySelector("#summary"),
+  strengths: document.querySelector("#strengths"),
+  gaps: document.querySelector("#gaps"),
+  improvements: document.querySelector("#improvements"),
+  autoImported: document.querySelector("#auto-imported"),
+  importBtn: document.querySelector("#import"),
+  skipBtn: document.querySelector("#skip"),
   refresh: document.querySelector("#refresh"),
-  saveApplication: document.querySelector("#save-application"),
   title: document.querySelector("#title"),
   company: document.querySelector("#company"),
   location: document.querySelector("#location"),
-  workMode: document.querySelector("#work-mode"),
-  salaryMin: document.querySelector("#salary-min"),
-  salaryMax: document.querySelector("#salary-max"),
   sourceUrl: document.querySelector("#source-url"),
-  notes: document.querySelector("#notes"),
   description: document.querySelector("#description"),
 };
 
-let captured = null;
-let parsedJob = null;
+let captureId = null;
 
 function toPromise(method, ...args) {
   if (usesPromiseApi) return method(...args);
@@ -70,54 +86,65 @@ async function getAppUrl() {
   return appUrl;
 }
 
-async function saveAppUrl() {
-  const appUrl = normalizeAppUrl(elements.appUrl.value);
-  elements.appUrl.value = appUrl;
-  const area = storageArea("sync");
-  await toPromise(area.set.bind(area), { appUrl });
-  setStatus("Connection saved. The next capture will use this URL.", "success");
+function setBandColor(circle, band) {
+  const colors = {
+    excellent: "#16a34a",
+    strong: "#2563eb",
+    partial: "#ca8a04",
+    weak: "#dc2626",
+    poor: "#991b1b",
+  };
+  circle.style.setProperty("--band-color", colors[band] || "#2563eb");
+  circle.style.setProperty("--score", "0");
+  // Animate the score circle
+  requestAnimationFrame(() => {
+    circle.style.setProperty("--score", "1");
+  });
 }
 
-function numberOrNull(value) {
-  const clean = String(value || "").replace(/[^\d]/g, "");
-  if (!clean) return null;
-  const parsed = Number.parseInt(clean, 10);
-  return Number.isFinite(parsed) ? parsed : null;
+function renderScore(scoreData) {
+  const { score, band, summary, reasons, gaps, improvements } = scoreData;
+  elements.scoreCircle.style.setProperty("--band-color", getBandColor(band));
+  elements.scoreCircle.setAttribute("data-score", score);
+  elements.bandLabel.textContent = formatBand(band);
+  elements.summary.textContent = summary;
+
+  elements.strengths.innerHTML = (reasons || []).map((r) => `<li>${r}</li>`).join("");
+  elements.gaps.innerHTML = (gaps || []).map((g) => `<li>${g}</li>`).join("");
+  elements.improvements.innerHTML = (improvements || []).map((i) => `<li>${i}</li>`).join("");
+
+  elements.review.classList.remove("hidden");
+  elements.preview.classList.remove("hidden");
 }
 
-function safeUrl(value) {
-  const raw = String(value || "").trim();
-  if (!raw) return "";
-  try {
-    const url = new URL(raw);
-    if (url.protocol === "http:" || url.protocol === "https:") return url.href;
-  } catch {
-    /* ignore */
-  }
-  return "";
+function getBandColor(band) {
+  const colors = {
+    excellent: "#16a34a",
+    strong: "#2563eb",
+    partial: "#ca8a04",
+    weak: "#dc2626",
+    poor: "#991b1b",
+  };
+  return colors[band] || "#2563eb";
 }
 
-function describeApiError(data) {
-  if (!data || typeof data !== "object") return typeof data === "string" ? data : null;
-  if (typeof data.error === "string") return data.error;
-  if (data.error && typeof data.error === "object") {
-    const fieldErrors = data.error.fieldErrors || {};
-    const parts = [];
-    for (const [field, messages] of Object.entries(fieldErrors)) {
-      if (Array.isArray(messages) && messages.length) parts.push(`${field}: ${messages.join(", ")}`);
-    }
-    if (Array.isArray(data.error.formErrors) && data.error.formErrors.length) {
-      parts.push(data.error.formErrors.join(", "));
-    }
-    if (parts.length) return parts.join("; ");
-  }
-  return null;
+function formatBand(band) {
+  const labels = {
+    excellent: "Excellent match — apply now",
+    strong: "Strong match — worth your time",
+    partial: "Partial match — a stretch, but doable",
+    weak: "Weak match — be careful here",
+    poor: "Poor match — likely a no",
+  };
+  return labels[band] || band;
 }
 
 async function getActiveTab() {
-  const tabs = await toPromise(extensionApi.tabs.query.bind(extensionApi.tabs), { active: true, currentWindow: true });
-  const [tab] = tabs || [];
-  return tab;
+  const tabs = await toPromise(extensionApi.tabs.query.bind(extensionApi.tabs), {
+    active: true,
+    currentWindow: true,
+  });
+  return tabs?.[0];
 }
 
 async function injectContentScript(tabId) {
@@ -129,7 +156,10 @@ async function injectContentScript(tabId) {
     return;
   }
   if (extensionApi.tabs.executeScript) {
-    await toPromise(extensionApi.tabs.executeScript.bind(extensionApi.tabs), { tabId, file: "content-script.js" });
+    await toPromise(extensionApi.tabs.executeScript.bind(extensionApi.tabs), {
+      tabId,
+      file: "content-script.js",
+    });
   }
 }
 
@@ -144,50 +174,48 @@ function withTimeout(promise, ms, message) {
 async function sendCaptureMessage(tabId) {
   await injectContentScript(tabId).catch(() => undefined);
   return withTimeout(
-    toPromise(extensionApi.tabs.sendMessage.bind(extensionApi.tabs), tabId, { type: "CAREER_GROOVE_CAPTURE_JOB" }),
-    6000,
+    toPromise(extensionApi.tabs.sendMessage.bind(extensionApi.tabs), tabId, {
+      type: "CAREER_GROOVE_CAPTURE_JOB",
+    }),
+    8000,
     "The page did not respond. Reload the job tab, then capture again.",
   );
 }
 
 async function captureCurrentPage() {
   setStatus("Reading the page...");
-  elements.saveApplication.disabled = true;
+  elements.refresh.disabled = true;
+  elements.importBtn.disabled = true;
+  elements.skipBtn.disabled = true;
+
   const tab = await getActiveTab();
   if (!tab?.id || !/^https?:\/\//.test(tab.url || "")) {
     throw new Error("Open a public job post page before capturing.");
   }
+
   const response = await sendCaptureMessage(tab.id);
   if (!response?.ok || !response.capture?.description) {
     throw new Error(response?.error || "This page did not expose enough job text.");
   }
-  captured = response.capture;
-  const sessionArea = storageArea("session");
-  const session = await toPromise(sessionArea.get.bind(sessionArea), "careerGrooveContextCapture");
-  const contextCapture = session.careerGrooveContextCapture;
-  if (contextCapture?.tabId === tab.id && contextCapture.selectionText?.trim().length > 40) {
-    const selection = contextCapture.selectionText.trim();
-    captured.description = captured.description.includes(selection)
-      ? captured.description
-      : `${selection}\n\n${captured.description}`.slice(0, 50000);
-  }
-  await toPromise(sessionArea.remove.bind(sessionArea), "careerGrooveContextCapture");
-  await toPromise(sessionArea.set.bind(sessionArea), { careerGrooveLastCapture: captured });
-  return captured;
+
+  const capture = response.capture;
+  capture.sourceUrl = capture.sourceUrl || tab.url;
+  return capture;
 }
 
-async function parseCapture(capture) {
-  const appUrl = await getAppUrl();
-  setStatus("Parsing the posting...");
-  const response = await fetch(`${appUrl}/api/applications/parse`, {
+async function sendToCaptureApi(appUrl, capture) {
+  setStatus("Scoring against your profile...");
+  const response = await fetch(`${appUrl}/api/capture`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      text: capture.description,
+      title: capture.title,
+      company: capture.company,
+      location: capture.location,
+      description: capture.description,
       sourceUrl: capture.sourceUrl,
-      fallbackTitle: capture.title,
-      fallbackCompany: capture.company,
+      source: "extension",
     }),
   });
 
@@ -195,133 +223,113 @@ async function parseCapture(capture) {
     throw new Error("Sign in to CareerGroove, then run capture again.");
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "CareerGroove could not parse this posting.");
-  parsedJob = data.parsed;
-  return parsedJob;
+  if (!response.ok) throw new Error(data.message || "CareerGroove could not score this posting.");
+  return data;
 }
 
-function fillForm(capture, parsed) {
-  elements.title.value = parsed.title || capture.title || "";
-  elements.company.value = parsed.company || capture.company || "";
-  elements.location.value = parsed.location || "";
-  elements.workMode.value = parsed.workMode || "unknown";
-  elements.salaryMin.value = parsed.salaryMin || "";
-  elements.salaryMax.value = parsed.salaryMax || "";
-  elements.sourceUrl.value = parsed.sourceUrl || capture.sourceUrl || "";
-  elements.description.value = capture.description || "";
-  elements.notes.value = [
-    parsed.summary ? `Summary: ${parsed.summary}` : "",
-    parsed.mustHaveSkills?.length ? `Must-have skills: ${parsed.mustHaveSkills.join(", ")}` : "",
-    parsed.niceToHaveSkills?.length ? `Nice-to-have skills: ${parsed.niceToHaveSkills.join(", ")}` : "",
-    parsed.requirements?.length ? `Requirements: ${parsed.requirements.join(" | ")}` : "",
-    parsed.applicationInstructions?.length ? `Apply notes: ${parsed.applicationInstructions.join(" | ")}` : "",
-    parsed.screeningQuestions?.length ? `Screening questions: ${parsed.screeningQuestions.join(" | ")}` : "",
-    parsed.redFlags?.length ? `Watch-outs: ${parsed.redFlags.join(", ")}` : "",
-  ].filter(Boolean).join("\n");
-
+function fillPreview(capture) {
+  elements.title.value = capture.title || "";
+  elements.company.value = capture.company || "";
+  elements.location.value = capture.location || "";
+  elements.sourceUrl.value = capture.sourceUrl || "";
+  elements.description.value = capture.description?.slice(0, 10000) || "";
   elements.preview.classList.remove("hidden");
-  elements.saveApplication.disabled = false;
-  renderInsights(parsed);
 }
 
-function renderInsights(parsed) {
-  const notes = [
-    parsed.confidence ? `Parse confidence: ${parsed.confidence}. Review before saving.` : "",
-    ...(parsed.missingDetails || []).slice(0, 4),
-    ...(parsed.contactHints || []).slice(0, 2).map((hint) => `Networking clue: ${hint}`),
-  ].filter(Boolean);
+async function resolveCapture(appUrl, action) {
+  const button = action === "import" ? elements.importBtn : elements.skipBtn;
+  button.disabled = true;
+  button.textContent = action === "import" ? "Importing..." : "Skipping...";
 
-  elements.insights.innerHTML = "";
-  if (!notes.length) {
-    elements.insights.classList.add("hidden");
-    return;
-  }
+  try {
+    const response = await fetch(`${appUrl}/api/capture/${captureId}/resolve`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
 
-  for (const note of notes) {
-    const item = document.createElement("div");
-    item.className = "insight";
-    item.textContent = note;
-    elements.insights.append(item);
-  }
-  elements.insights.classList.remove("hidden");
-}
+    if (response.status === 401) {
+      throw new Error("Session expired. Sign in to CareerGroove and try again.");
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || `Could not ${action} capture.`);
 
-async function saveApplication() {
-  const appUrl = await getAppUrl();
-  const title = elements.title.value.trim();
-  const company = elements.company.value.trim();
-  const description = elements.description.value.trim();
-  if (!title || !company || !description) {
-    setStatus("Title, company, and posting text are required before saving.", "error");
-    return;
+    if (action === "import") {
+      setStatus("Imported. Open Tracker Studio to continue.", "success");
+      elements.importBtn.classList.add("hidden");
+      elements.skipBtn.classList.add("hidden");
+      elements.autoImported.classList.remove("hidden");
+    } else {
+      setStatus("Skipped. This posting will not be offered again.", "success");
+      elements.importBtn.classList.add("hidden");
+      elements.skipBtn.classList.add("hidden");
+      elements.autoImported.textContent = "Skipped";
+      elements.autoImported.classList.remove("hidden");
+    }
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = action === "import" ? "Import anyway" : "Skip & add to skip list";
+    throw error;
   }
-
-  setStatus("Saving to Tracker Studio...");
-  elements.saveApplication.disabled = true;
-  const payload = {
-    title,
-    company,
-    location: elements.location.value.trim() || null,
-    workMode: elements.workMode.value || "unknown",
-    salaryMin: numberOrNull(elements.salaryMin.value),
-    salaryMax: numberOrNull(elements.salaryMax.value),
-    salaryCurrency: "USD",
-    sourceUrl: safeUrl(elements.sourceUrl.value),
-    source: captured?.source || "",
-    description: description.slice(0, 50000),
-    notes: (elements.notes.value.trim() || null) && elements.notes.value.trim().slice(0, 20000),
-    metadata: {
-      browserExtension: {
-        capturedAt: captured?.capturedAt || new Date().toISOString(),
-        parserConfidence: parsedJob?.confidence || "unknown",
-      },
-      parsedJob: parsedJob || undefined,
-    },
-  };
-
-  const response = await fetch(`${appUrl}/api/applications`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (response.status === 401) {
-    elements.saveApplication.disabled = false;
-    throw new Error("Sign in to CareerGroove, then save again.");
-  }
-  if (!response.ok) {
-    elements.saveApplication.disabled = false;
-    throw new Error(describeApiError(data) || `CareerGroove could not save this role (${response.status}).`);
-  }
-  setStatus("Saved. It is queued in Applications with Career DJ ready.", "success");
-  const sessionArea = storageArea("session");
-  await toPromise(sessionArea.set.bind(sessionArea), { careerGrooveLastSavedApplicationId: data.application?.id || "" }).catch(() => undefined);
 }
 
 async function refresh() {
   try {
+    elements.importBtn.classList.add("hidden");
+    elements.skipBtn.classList.add("hidden");
+    elements.autoImported.classList.add("hidden");
+    elements.review.classList.add("hidden");
+    elements.preview.classList.add("hidden");
+    elements.refresh.disabled = false;
+
     const capture = await captureCurrentPage();
-    const parsed = await parseCapture(capture);
-    fillForm(capture, parsed);
-    setStatus("Captured. Review the mix, then save when it feels right.", "success");
+    const appUrl = await getAppUrl();
+    const result = await sendToCaptureApi(appUrl, capture);
+
+    captureId = result.captureId;
+    fillPreview(capture);
+    renderScore({
+      score: result.score,
+      band: result.band,
+      summary: result.summary,
+      reasons: result.reasons,
+      gaps: result.gaps,
+      improvements: result.improvements,
+    });
+
+    if (result.autoImported) {
+      elements.autoImported.classList.remove("hidden");
+      setStatus("Imported automatically — score was ≥ 85.", "success");
+    } else {
+      elements.importBtn.classList.remove("hidden");
+      elements.skipBtn.classList.remove("hidden");
+      setStatus("Review the match below. Decide to import or skip.", "info");
+    }
   } catch (error) {
     setStatus(error instanceof Error ? error.message : "Capture failed.", "error");
+  } finally {
+    elements.refresh.disabled = false;
   }
 }
 
-async function openTracker() {
-  const appUrl = await getAppUrl();
-  await toPromise(extensionApi.tabs.create.bind(extensionApi.tabs), { url: `${appUrl}/applications` });
-}
-
 document.addEventListener("DOMContentLoaded", async () => {
-  elements.appUrl.value = await getAppUrl();
-  elements.saveUrl.addEventListener("click", () => void saveAppUrl());
   elements.refresh.addEventListener("click", () => void refresh());
-  elements.openApp.addEventListener("click", () => void openTracker());
-  elements.saveApplication.addEventListener("click", () => {
-    saveApplication().catch((error) => setStatus(error instanceof Error ? error.message : "Save failed.", "error"));
+  elements.importBtn.addEventListener("click", async () => {
+    try {
+      const appUrl = await getAppUrl();
+      await resolveCapture(appUrl, "import");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Import failed.", "error");
+    }
+  });
+  elements.skipBtn.addEventListener("click", async () => {
+    try {
+      const appUrl = await getAppUrl();
+      await resolveCapture(appUrl, "skip");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Skip failed.", "error");
+    }
   });
   await refresh();
 });

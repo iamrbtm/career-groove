@@ -7,6 +7,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -349,3 +350,36 @@ export const appSettings = pgTable("app_settings", {
   valueEncrypted: text("value_encrypted").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const jobDiscoveries = pgTable(
+  "job_discoveries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    fingerprint: text("fingerprint").notNull(),
+    title: text("title").notNull(),
+    company: text("company").notNull(),
+    location: text("location"),
+    workMode: text("work_mode"),
+    salaryMin: integer("salary_min"),
+    salaryMax: integer("salary_max"),
+    salaryCurrency: text("salary_currency").default("USD").notNull(),
+    sourceUrl: text("source_url"),
+    source: text("source"),
+    summary: text("summary").default("").notNull(),
+    fit: integer("fit").default(0).notNull(),
+    status: text("status").default("reviewed").notNull(),
+    applicationId: uuid("application_id").references(() => applications.id, {
+      onDelete: "set null",
+    }),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("job_discoveries_user_fingerprint_key").on(t.userId, t.fingerprint),
+    index("job_discoveries_user_status_idx").on(t.userId, t.status),
+  ],
+);

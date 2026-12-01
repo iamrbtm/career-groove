@@ -10,6 +10,23 @@ if (!process.env.DATABASE_URL) {
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
 await client.connect();
 try {
+  // v1 (Next.js) and v2 (SvelteKit) use different schemas for the same
+  // database name. The live database now holds the v2 schema, so running the
+  // legacy migration set against it would rewrite tables v2 owns. Refuse
+  // instead of corrupting it.
+  const isV2 = (
+    await client.query(
+      "SELECT to_regclass('public.job_discoveries') IS NOT NULL AS present",
+    )
+  ).rows[0].present;
+  if (isV2) {
+    console.error(
+      "Refusing to run v1 (Next.js) migrations: this database holds the v2 schema. " +
+        "v1 is legacy — run the v2 stack instead (v2/docker-compose.yml).",
+    );
+    process.exit(1);
+  }
+
   // Databases created before tracking existed get a one-time baseline pass:
   // every existing migration file is re-executed (they are idempotent) and
   // recorded, after which future migrations run exactly once.

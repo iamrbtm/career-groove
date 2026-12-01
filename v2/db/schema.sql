@@ -254,3 +254,28 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value_encrypted TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS job_discoveries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+  fingerprint TEXT NOT NULL,
+  title TEXT NOT NULL,
+  company TEXT NOT NULL,
+  location TEXT,
+  work_mode TEXT,
+  salary_min INTEGER,
+  salary_max INTEGER,
+  salary_currency TEXT NOT NULL DEFAULT 'USD',
+  source_url TEXT,
+  source TEXT,
+  summary TEXT NOT NULL DEFAULT '',
+  fit INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'reviewed',
+  application_id UUID REFERENCES applications(id) ON DELETE SET NULL,
+  metadata JSONB NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT job_discoveries_status_check CHECK (status IN ('reviewed','accepted','dismissed')),
+  CONSTRAINT job_discoveries_user_fingerprint_key UNIQUE (user_id, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS job_discoveries_user_status_idx ON job_discoveries(user_id, status);

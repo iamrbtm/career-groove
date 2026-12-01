@@ -9,3 +9,4 @@ seed/seed.json
 bootstrap-credentials.txt
 *.log
 .DS_Store
+scripts/calibrate/.corpus.json

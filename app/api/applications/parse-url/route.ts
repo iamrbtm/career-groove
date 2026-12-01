@@ -43,9 +43,14 @@ export async function POST(request: Request) {
       text = html
         .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
         .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
+        // Don't aggressively remove header/footer/nav as they may contain job content
+        // Instead, convert block elements to newlines
+        .replace(/<(br|hr|p|div|h[1-6]|li|section|article|main|header|footer|nav)[^>]*>/gi, "\n")
+        .replace(/<\/(p|div|h[1-6]|li|section|article|main|header|footer|nav)>/gi, "\n")
         .replace(/<[^>]+>/g, " ")
         .replace(/&[^;]+;/g, " ")
-        .replace(/\s+/g, " ")
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
         .trim();
       await unlink(tmpPath).catch(() => {});
     } catch (error) {

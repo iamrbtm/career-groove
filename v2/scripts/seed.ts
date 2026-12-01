@@ -99,10 +99,6 @@ async function main() {
         `INSERT INTO "user" (id, name, email, email_verified, image, is_admin, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, now())
          ON CONFLICT (id) DO UPDATE SET
-           name = EXCLUDED.name,
-           email = EXCLUDED.email,
-           email_verified = EXCLUDED.email_verified,
-           image = EXCLUDED.image,
            is_admin = EXCLUDED.is_admin,
            updated_at = now()`,
         [
@@ -119,7 +115,7 @@ async function main() {
       await client.query(
         `INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at)
          VALUES ($1, $2, 'credential', $3, $4, now(), now())
-         ON CONFLICT (id) DO UPDATE SET password = EXCLUDED.password, updated_at = now()`,
+         ON CONFLICT (id) DO NOTHING`,
         [`credential:${user.id}`, user.id, user.id, user.passwordHash],
       );
 
@@ -127,10 +123,7 @@ async function main() {
       await client.query(
         `INSERT INTO profiles (user_id, name, phone, updated_at)
          VALUES ($1, $2, $3, now())
-         ON CONFLICT (user_id) DO UPDATE SET
-           name = EXCLUDED.name,
-           phone = COALESCE(EXCLUDED.phone, profiles.phone),
-           updated_at = now()`,
+         ON CONFLICT (user_id) DO NOTHING`,
         [user.id, user.name, phone],
       );
     }
@@ -140,17 +133,7 @@ async function main() {
         `INSERT INTO jobs
            (id, user_id, company, title, location, started_on, ended_on, current, description, highlights, metadata, created_at, updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,now(),now())
-         ON CONFLICT (id) DO UPDATE SET
-           company = EXCLUDED.company,
-           title = EXCLUDED.title,
-           location = EXCLUDED.location,
-           started_on = EXCLUDED.started_on,
-           ended_on = EXCLUDED.ended_on,
-           current = EXCLUDED.current,
-           description = EXCLUDED.description,
-           highlights = EXCLUDED.highlights,
-           metadata = EXCLUDED.metadata,
-           updated_at = now()`,
+         ON CONFLICT (id) DO NOTHING`,
         [
           job.id,
           job.userId,
@@ -173,16 +156,7 @@ async function main() {
         `INSERT INTO residences
            (id, user_id, label, street, city, region, country, postal_code, started_on, ended_on, notes)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-         ON CONFLICT (id) DO UPDATE SET
-           label = EXCLUDED.label,
-           street = EXCLUDED.street,
-           city = EXCLUDED.city,
-           region = EXCLUDED.region,
-           country = EXCLUDED.country,
-           postal_code = EXCLUDED.postal_code,
-           started_on = EXCLUDED.started_on,
-           ended_on = EXCLUDED.ended_on,
-           notes = EXCLUDED.notes`,
+         ON CONFLICT (id) DO NOTHING`,
         [
           residence.id,
           residence.userId,
@@ -204,14 +178,7 @@ async function main() {
         `INSERT INTO credentials
            (id, user_id, kind, name, issuer, issued_on, expires_on, url, notes)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-         ON CONFLICT (id) DO UPDATE SET
-           kind = EXCLUDED.kind,
-           name = EXCLUDED.name,
-           issuer = EXCLUDED.issuer,
-           issued_on = EXCLUDED.issued_on,
-           expires_on = EXCLUDED.expires_on,
-           url = EXCLUDED.url,
-           notes = EXCLUDED.notes`,
+         ON CONFLICT (id) DO NOTHING`,
         [
           credential.id,
           credential.userId,
@@ -230,11 +197,7 @@ async function main() {
       await client.query(
         `INSERT INTO skills (id, user_id, name, category, proficiency, notes)
          VALUES ($1,$2,$3,$4,$5,$6)
-         ON CONFLICT (id) DO UPDATE SET
-           name = EXCLUDED.name,
-           category = EXCLUDED.category,
-           proficiency = EXCLUDED.proficiency,
-           notes = EXCLUDED.notes`,
+         ON CONFLICT (id) DO NOTHING`,
         [
           skill.id,
           skill.userId,

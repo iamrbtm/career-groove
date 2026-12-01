@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Plus, Search, SlidersHorizontal } from "lucide-svelte";
+  import { Plus, Search, SlidersHorizontal, Sparkles } from "lucide-svelte";
+  import OpportunitySearch from "#lib/components/OpportunitySearch.svelte";
   import {
     STAGES,
     stageLabels,
@@ -9,6 +10,8 @@
   import { relativeDue, isOverdue, stageBadgeClass } from "#lib/format";
 
   let { data, form } = $props();
+
+  let searchOpen = $state(false);
 
   function filterHref(stage: Stage | null) {
     const params = new URLSearchParams();
@@ -39,8 +42,15 @@
     <h1>Pipeline</h1>
     <p class="muted">Every opportunity, one canonical stage.</p>
   </div>
-  <a class="btn btn-primary" href="/applications?new=1"><Plus size={16} /> Add a lead</a>
+  <div class="row">
+    <button class="btn" onclick={() => (searchOpen = true)}>
+      <Sparkles size={16} /> Find opportunities
+    </button>
+    <a class="btn btn-primary" href="/applications?new=1"><Plus size={16} /> Add a lead</a>
+  </div>
 </header>
+
+<OpportunitySearch bind:open={searchOpen} />
 
 {#if form?.error}
   <p class="error mt-2" role="alert">{form.error}</p>

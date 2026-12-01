@@ -37,8 +37,16 @@ su postgres -c "psql -h localhost -U postgres -tAc \"CREATE DATABASE ${POSTGRES_
 echo "entrypoint: running migrations"
 bun scripts/migrate.ts
 
-echo "entrypoint: seeding data"
-bun scripts/seed.ts
+# Seed only a fresh cluster. The seed file is the baseline Journey (users,
+# skills, work chapters, residences, credentials) — re-running it against a
+# populated database used to overwrite live edits on every container restart.
+existing_users="$(su postgres -c "psql -h localhost -U postgres -d ${POSTGRES_DB} -tAc 'SELECT count(*) FROM \"user\"'" 2>/dev/null | tr -d '[:space:]')"
+if [ "${existing_users:-0}" = "0" ]; then
+  echo "entrypoint: seeding data (fresh database)"
+  bun scripts/seed.ts
+else
+  echo "entrypoint: database already holds ${existing_users} user(s) — skipping seed"
+fi
 
 echo "entrypoint: starting app on port ${PORT}"
 exec bun build/index.js
