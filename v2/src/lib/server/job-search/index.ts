@@ -18,3 +18,4 @@ export * from "./workers";
 export * from "./scheduler";
 export * from "./query-planner";
 export * from "./employer-intelligence";
+export * from "./extraction";
