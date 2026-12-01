@@ -411,3 +411,8 @@ export function createHttpClient(options?: HttpClientOptions): JobSearchHttpClie
 export function clearHttpClientCache(): void {
   conditionalCache.clear();
 }
+
+/** Decode response bytes to a UTF-8 string. */
+export function decodeBody(bytes: Uint8Array): string {
+  return new TextDecoder("utf-8").decode(bytes);
+}
