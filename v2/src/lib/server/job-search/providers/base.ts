@@ -217,3 +217,39 @@ export abstract class BaseJobSearchProvider implements JobSearchProvider {
     }
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Provider registry (Epic 9/15: health aggregation)                 */
+/* ------------------------------------------------------------------ */
+
+const providerRegistry: BaseJobSearchProvider[] = [];
+
+export function registerJobSearchProvider(provider: BaseJobSearchProvider): void {
+  if (!providerRegistry.includes(provider)) {
+    providerRegistry.push(provider);
+  }
+}
+
+export function getJobSearchProviders(): BaseJobSearchProvider[] {
+  return [...providerRegistry];
+}
+
+export async function getJobSearchProviderHealth(): Promise<ProviderHealth[]> {
+  const results: ProviderHealth[] = [];
+  for (const provider of getJobSearchProviders()) {
+    const health = await provider.healthCheck();
+    results.push(health);
+  }
+  return results;
+}
+
+export function resetJobSearchProviderRegistry(): void {
+  for (const provider of providerRegistry) {
+    try {
+      provider["lastHealth"] = null;
+    } catch {
+      // ignore
+    }
+  }
+  providerRegistry.length = 0;
+}

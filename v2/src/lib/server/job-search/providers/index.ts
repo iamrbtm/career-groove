@@ -2,7 +2,7 @@
  * Providers barrel export.
  */
 
-export { BaseJobSearchProvider } from "./base";
+export { BaseJobSearchProvider, registerJobSearchProvider, getJobSearchProviders, getJobSearchProviderHealth, resetJobSearchProviderRegistry } from "./base";
 export { SimulatedJobSearchProvider } from "./simulated";
 export { createGreenhouseProvider } from "./ats/greenhouse";
 export { createLeverProvider } from "./ats/lever";
