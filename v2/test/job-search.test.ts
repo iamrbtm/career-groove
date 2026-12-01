@@ -31,6 +31,22 @@ import {
   parseExtractedPosting,
   parseRawJobPosting,
   parseFeatureFlags as parseFeatureFlagsAlias,
+  OCCUPATION_TAXONOMY,
+  occupationById,
+  occupationByName,
+  allTitlesForFamily,
+  normalizeGeographicTarget,
+  generateQueryPlan,
+  generateQueriesForFamily,
+  dedupeQueryItems,
+  rotateFreshnessDays,
+  scoreQueryItem,
+  rankQueryItems,
+  QueryStore,
+  queryIdentity,
+  type QueryPlanItem,
+  type OccupationFamily,
+  type QueryStrategy,
 } from "#lib/server/job-search";
 
 const correlationId = generateCorrelationId();
@@ -382,3 +398,231 @@ describe("ConsoleLogger", () => {
     expect(parsed.ts).toMatch(/\d{4}-\d{2}-\d{2}T/);
   });
 });
+
+describe("Query Planner (Epic 8)", () => {
+  const logger = new ConsoleLogger();
+
+  describe("Taxonomy generation", () => {
+    it("OCCUPATION_TAXONOMY exports all families", () => {
+      const ids = OCCUPATION_TAXONOMY.map((f) => f.id);
+      expect(ids).toContain("python-developer");
+      expect(ids).toContain("business-apps-developer");
+      expect(ids).toContain("sql-developer");
+    });
+
+    it("occupationById returns a family", () => {
+      const family = occupationById("python-developer");
+      expect(family).not.toBeNull();
+      expect(family?.name).toBe("Python Developer");
+    });
+
+    it("occupationByName returns a family by display name", () => {
+      const family = occupationByName("Python Developer");
+      expect(family).not.toBeNull();
+      expect(family?.id).toBe("python-developer");
+    });
+
+    it("normalizeGeographicTarget preserves city/state pairs", () => {
+      expect(normalizeGeographicTarget("Portland, OR")).toBe("Portland, OR");
+      expect(normalizeGeographicTarget("Dallas TX")).toBe("Dallas TX");
+    });
+
+    it("dedupeQueryItems removes exact duplicates", () => {
+      const items: QueryPlanItem[] = [
+        { query: "engineer Oregon", strategy: "exact-title", occupationFamily: "python-developer", geographicTarget: "Oregon", freshnessDays: null, page: 1, limit: 20 },
+        { query: "engineer Oregon", strategy: "exact-title", occupationFamily: "python-developer", geographicTarget: "Oregon", freshnessDays: null, page: 1, limit: 20 },
+        { query: "developer Oregon", strategy: "exact-title", occupationFamily: "python-developer", geographicTarget: "Oregon", freshnessDays: null, page: 1, limit: 20 },
+      ];
+      const deduped = dedupeQueryItems(items);
+      expect(deduped).toHaveLength(2);
+    });
+  });
+
+  describe("Query generation", () => {
+    it("generateQueryPlan produces queries across strategies", () => {
+      const plan = generateQueryPlan({
+        familyIds: ["python-developer"],
+        geographicTarget: "Portland, OR",
+        freshnessDays: null,
+        limit: 20,
+        employerDomain: "oregon.gov",
+      });
+      expect(plan.length).toBeGreaterThan(0);
+      const strategies = new Set(plan.map((p) => p.strategy));
+      expect(strategies.has("exact-title")).toBe(true);
+      expect(strategies.has("geographic")).toBe(true);
+      expect(strategies.has("skill-combination")).toBe(true);
+      expect(strategies.has("ats-specific")).toBe(true);
+    });
+
+    it("generateQueriesForFamily generates mandatory strategies", () => {
+      const family = OCCUPATION_TAXONOMY.find((f) => f.id === "python-developer");
+      expect(family).toBeTruthy();
+      const items = generateQueriesForFamily(family!, {
+        geographicTarget: "Portland, OR",
+        freshnessDays: null,
+        limit: 20,
+        employerDomain: "oregon.gov",
+      });
+      const strategies = new Set(items.map((i) => i.strategy));
+      expect(strategies.has("exact-title")).toBe(true);
+      expect(strategies.has("geographic")).toBe(true);
+      expect(strategies.has("skill-combination")).toBe(true);
+      expect(strategies.has("responsibility-phrase")).toBe(true);
+      expect(strategies.has("degree-based")).toBe(true);
+      expect(strategies.has("ats-specific")).toBe(true);
+      expect(strategies.has("employer-specific")).toBe(true);
+    });
+
+    it("rotateFreshnessDays cycles through windows", () => {
+      expect(rotateFreshnessDays(0)).toBeNull();
+      expect(rotateFreshnessDays(1)).toBe(1);
+      expect(rotateFreshnessDays(2)).toBe(7);
+      expect(rotateFreshnessDays(3)).toBe(31);
+      expect(rotateFreshnessDays(4)).toBeNull();
+    });
+  });
+
+  describe("Query scoring and ranking", () => {
+    it("scoreQueryItem with no history returns exploratory defaults", () => {
+      const item: QueryPlanItem = {
+        query: "engineer Portland, OR",
+        strategy: "exact-title",
+        occupationFamily: "python-developer",
+        geographicTarget: "Portland, OR",
+        freshnessDays: null,
+        page: 1,
+        limit: 20,
+      };
+      const priority = scoreQueryItem(item, new QueryStore());
+      expect(priority.score).toBeGreaterThanOrEqual(0);
+      expect(priority.score).toBeLessThanOrEqual(100);
+      expect(priority.rationale).toBeTruthy();
+    });
+
+    it("rankQueryItems sorts by score descending", () => {
+      const store = new QueryStore();
+      store.record({
+        queryId: queryIdentity({ strategy: "exact-title", occupationFamily: "python-developer", geographicTarget: "Oregon", query: "fresh" }),
+        queryText: "fresh",
+        strategy: "exact-title",
+        occupationFamily: "python-developer",
+        providerId: "simulated",
+        geographicTarget: "Oregon",
+        executedAt: new Date().toISOString(),
+        resultsReturned: 5,
+        newCandidates: 3,
+        duplicates: 0,
+        verifiedPostings: 2,
+        qualifiedMatches: 2,
+        averageMatchScore: 85,
+        estimatedCostUsd: 0.01,
+        durationMs: 50,
+        errors: [],
+        lastSuccessAt: new Date().toISOString(),
+      });
+      const items: QueryPlanItem[] = [
+        { query: "stale", strategy: "exact-title", occupationFamily: "python-developer", geographicTarget: "Oregon", freshnessDays: null, page: 1, limit: 20 },
+        { query: "fresh", strategy: "exact-title", occupationFamily: "python-developer", geographicTarget: "Oregon", freshnessDays: null, page: 1, limit: 20 },
+      ];
+      const ranked = rankQueryItems(items, store);
+      expect(ranked[0].item.query).toBe("fresh");
+      expect(ranked[1].item.query).toBe("stale");
+    });
+
+    it("QueryStore summary computes counters correctly", () => {
+      const s = new QueryStore();
+      s.record({
+        queryId: "q1",
+        queryText: "q1",
+        strategy: "exact-title" as QueryStrategy,
+        occupationFamily: "python-developer",
+        providerId: "simulated",
+        geographicTarget: "Oregon",
+        executedAt: new Date().toISOString(),
+        resultsReturned: 10,
+        newCandidates: 3,
+        duplicates: 0,
+        verifiedPostings: 2,
+        qualifiedMatches: 2,
+        averageMatchScore: 80,
+        estimatedCostUsd: 0.02,
+        durationMs: 50,
+        errors: [],
+        lastSuccessAt: new Date().toISOString(),
+      });
+      s.record({
+        queryId: "q2",
+        queryText: "q2",
+        strategy: "geographic" as QueryStrategy,
+        occupationFamily: "python-developer",
+        providerId: "simulated",
+        geographicTarget: "Oregon",
+        executedAt: new Date().toISOString(),
+        resultsReturned: 5,
+        newCandidates: 2,
+        duplicates: 1,
+        verifiedPostings: 1,
+        qualifiedMatches: 1,
+        averageMatchScore: 90,
+        estimatedCostUsd: 0.01,
+        durationMs: 30,
+        errors: [],
+        lastSuccessAt: new Date().toISOString(),
+      });
+      const summary = s.summary();
+      expect(summary.totalQualified).toBe(3);
+      expect(summary.totalNewCandidates).toBe(5);
+      expect(summary.totalEstimatedCostUsd).toBe(0.03);
+    });
+
+    it("QueryStore productiveQueryIds returns IDs with qualified matches", () => {
+      const s = new QueryStore();
+      s.record({
+        queryId: "q1",
+        queryText: "q1",
+        strategy: "exact-title" as QueryStrategy,
+        occupationFamily: "python-developer",
+        providerId: "simulated",
+        geographicTarget: "Oregon",
+        executedAt: new Date().toISOString(),
+        resultsReturned: 10,
+        newCandidates: 3,
+        duplicates: 0,
+        verifiedPostings: 0,
+        qualifiedMatches: 0,
+        averageMatchScore: 50,
+        estimatedCostUsd: 0.01,
+        durationMs: 50,
+        errors: [],
+        lastSuccessAt: new Date().toISOString(),
+      });
+      s.record({
+        queryId: "q2",
+        queryText: "q2",
+        strategy: "geographic" as QueryStrategy,
+        occupationFamily: "python-developer",
+        providerId: "simulated",
+        geographicTarget: "Oregon",
+        executedAt: new Date().toISOString(),
+        resultsReturned: 5,
+        newCandidates: 2,
+        duplicates: 0,
+        verifiedPostings: 1,
+        qualifiedMatches: 1,
+        averageMatchScore: 90,
+        estimatedCostUsd: 0.01,
+        durationMs: 30,
+        errors: [],
+        lastSuccessAt: new Date().toISOString(),
+      });
+      const productive = s.productiveQueryIds();
+      expect(productive.has("q2")).toBe(true);
+      expect(productive.has("q1")).toBe(false);
+    });
+  });
+});
+
+function queryIdentity(item: { strategy: QueryStrategy; occupationFamily: string; geographicTarget: string; query: string }): string {
+  return `${item.strategy}|${item.occupationFamily}|${item.geographicTarget}|${item.query}`;
+}
