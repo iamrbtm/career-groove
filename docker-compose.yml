@@ -36,5 +36,47 @@ services:
       timeout: 5s
       retries: 10
       start_period: 60s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    container_name: career_groove-redis
+    command: ["redis-server", "--dir", "/data", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - career_groove_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    build:
+      context: .
+      target: all-in-one
+    image: career_groove:all-in-one
+    restart: unless-stopped
+    container_name: career_groove-worker
+    entrypoint: ["sh", "-c"]
+    command: ["bun", "src/lib/server/job-search/workers/index.ts"]
+    env_file: [.env]
+    environment:
+      REDIS_URL: redis://redis:6379
+      MOBILE_NOTIFICATION_ENDPOINT: http://127.0.0.1:3000/api/internal/mobile-notifications
+      FOLLOW_UP_WORKER_ENDPOINT: http://127.0.0.1:3000/api/internal/follow-up-worker
+      FOLLOW_UP_WORKER_INTERVAL_MS: 3600000
+    volumes:
+      - ./db/data:/var/lib/postgresql/data
+      - ./backups:/app/backups
+      - .:/workspace
+      - career_groove_redis:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
 volumes:
   career_groove_redis:
