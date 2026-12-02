@@ -25,3 +25,4 @@ export * from "./import";
 export * from "./run-management";
 export * from "./notifications";
 export * from "./monitoring";
+export * from "./benchmarks";
